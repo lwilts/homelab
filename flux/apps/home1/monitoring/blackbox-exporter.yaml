@@ -64,6 +64,7 @@ spec:
         - https://ops.lab.lkwt.dev
         - https://speedtest.lab.lkwt.dev
         - https://search.lab.lkwt.dev
+        - https://energy.lab.lkwt.dev
 ---
 # Home Assistant probed via internal cluster URL to avoid MetalLB L2 hairpin.
 apiVersion: operator.victoriametrics.com/v1beta1

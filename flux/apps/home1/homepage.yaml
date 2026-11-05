@@ -162,6 +162,14 @@ data:
           namespace: amazon-comp-tracker
           app: amazon-comp-tracker
 
+    - Home:
+      - Energy Explorer:
+          href: https://energy.lab.lkwt.dev
+          description: Octopus usage, cost & tariff what-ifs
+          icon: mdi-flash
+          namespace: energy
+          app: energy
+
   bookmarks.yaml: |
     []
 
