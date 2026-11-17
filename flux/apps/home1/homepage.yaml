@@ -213,6 +213,8 @@ spec:
         env:
         - name: TZ
           value: "Europe/London"
+        - name: HOMEPAGE_ALLOWED_HOSTS
+          value: "home.lab.lkwt.dev"
         volumeMounts:
         - name: config
           mountPath: /app/config
@@ -227,6 +229,9 @@ spec:
           httpGet:
             path: /
             port: 3000
+            httpHeaders:
+            - name: Host
+              value: home.lab.lkwt.dev
           initialDelaySeconds: 30
           periodSeconds: 30
           timeoutSeconds: 10
@@ -234,6 +239,9 @@ spec:
           httpGet:
             path: /
             port: 3000
+            httpHeaders:
+            - name: Host
+              value: home.lab.lkwt.dev
           initialDelaySeconds: 10
           periodSeconds: 10
           timeoutSeconds: 5
