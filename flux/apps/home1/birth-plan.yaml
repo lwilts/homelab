@@ -1,0 +1,123 @@
+# Copy to the homelab repo: flux/apps/home1/birth-plan.yaml  (Flux applies it)
+# The repo and GHCR image are PRIVATE, so the pod pulls with a secret that is created out of band
+# (never committed) once the namespace exists. Use a classic PAT with ONLY read:packages:
+#   kubectl -n birth-plan create secret docker-registry ghcr-pull \
+#     --docker-server=ghcr.io --docker-username=lwilts --docker-password=<read:packages token>
+# The image holds only code and published guidance, never plan data (that lives on the PVC).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: birth-plan
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: birth-plan-data
+  namespace: birth-plan
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: birth-plan
+  namespace: birth-plan
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate   # SQLite on a RWO volume: never two pods at once
+  selector:
+    matchLabels:
+      app: birth-plan
+  template:
+    metadata:
+      labels:
+        app: birth-plan
+    spec:
+      imagePullSecrets:
+      - name: ghcr-pull
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+      containers:
+      - name: birth-plan
+        image: ghcr.io/lwilts/birth-plan:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 8000
+          name: http
+        env:
+        - name: DATA_DIR
+          value: /data
+        - name: APP_MODE
+          value: edit
+        - name: TZ
+          value: Europe/London
+        volumeMounts:
+        - name: data
+          mountPath: /data
+        resources:
+          requests:
+            memory: "64Mi"
+            cpu: "20m"
+          limits:
+            memory: "256Mi"
+            cpu: "300m"
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8000
+          initialDelaySeconds: 10
+          periodSeconds: 30
+          timeoutSeconds: 5
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8000
+          initialDelaySeconds: 3
+          periodSeconds: 10
+          timeoutSeconds: 3
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: birth-plan-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: birth-plan
+  namespace: birth-plan
+spec:
+  selector:
+    app: birth-plan
+  ports:
+    - name: http
+      protocol: TCP
+      port: 8000
+      targetPort: 8000
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: birth-plan
+  namespace: birth-plan
+spec:
+  parentRefs:
+  - name: lab-gateway
+    namespace: nginx-gateway
+    sectionName: https
+  hostnames:
+  - "birth.lab.lkwt.dev"
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /
+    backendRefs:
+    - name: birth-plan
+      port: 8000
