@@ -56,8 +56,10 @@ spec:
           mountPath: /config
       containers:
       - name: home-assistant
-        image: ghcr.io/home-assistant/home-assistant:stable
-        imagePullPolicy: Always
+        # Pinned so a pod restart never upgrades Home Assistant by surprise.
+        # Before changing it: read the release notes and take a backup.
+        image: ghcr.io/home-assistant/home-assistant:2026.12.3
+        imagePullPolicy: IfNotPresent
         ports:
         - containerPort: 8123
           name: http
