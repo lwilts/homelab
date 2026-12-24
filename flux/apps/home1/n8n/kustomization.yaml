@@ -4,7 +4,9 @@ kind: Kustomization
 resources:
   - namespace.yaml
   - helm-repositories.yaml
-  - secrets.yaml
+  # The n8n-secrets Secret (N8N_ENCRYPTION_KEY, DB_POSTGRESDB_PASSWORD) is created
+  # out of band, never committed (this repo is public). Keep a copy of the
+  # encryption key: without it the stored credentials can't be recovered.
   - postgresql.yaml
   - n8n.yaml
   - backup.yaml

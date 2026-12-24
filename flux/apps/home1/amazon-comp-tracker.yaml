@@ -2,14 +2,9 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: amazon-comp-tracker
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: amazon-comp-tracker-secrets
-  namespace: amazon-comp-tracker
-stringData:
-  SECRET_KEY: "7c278ceb2320eb83265a1bb94432f0c4d580342d185cb60d19ca7712d35aaaab"
+# Secret created out of band, never committed (this repo is public):
+#   kubectl -n amazon-comp-tracker create secret generic amazon-comp-tracker-secrets \
+#     --from-literal=SECRET_KEY="$(openssl rand -hex 32)"
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

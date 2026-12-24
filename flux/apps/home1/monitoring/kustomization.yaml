@@ -4,7 +4,9 @@ kind: Kustomization
 resources:
   - namespace.yaml
   - helm-repositories.yaml
-  - grafana-admin-secret.yaml
+  # The grafana-admin Secret (admin-user, admin-password) is created out of band,
+  # never committed (this repo is public). Changing it does not change the
+  # password of an existing Grafana: also run `grafana cli admin reset-admin-password`.
   - vm-k8s-stack.yaml
   - blackbox-exporter.yaml
   - speedtest.yaml
