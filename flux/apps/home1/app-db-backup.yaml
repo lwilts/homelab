@@ -1,0 +1,104 @@
+# Nightly consistent copies of the small SQLite app databases to the NAS.
+# Uses SQLite's online backup API, so the apps keep running. Writes to
+# <NAS>/k8s-backup/app-dbs/<app>/ and keeps 30 days.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-db-backup
+  namespace: backup-system
+data:
+  backup.py: |
+    import datetime, glob, gzip, os, shutil, sqlite3, sys, time
+
+    # app: (volume directory suffix, database file)
+    APPS = {
+        "birth-plan": ("birth-plan_birth-plan-data", "plans.db"),
+        "amazon-comp-tracker": ("amazon-comp-tracker_amazon-comp-tracker-data", "db.sqlite"),
+        "freezerbags": ("freezerbags_freezerbags-data", "freezerbags.db"),
+    }
+    KEEP_DAYS = 30
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    failed = []
+
+    for app, (suffix, name) in APPS.items():
+        try:
+            dirs = glob.glob(f"/source/pvc-*_{suffix}")
+            if len(dirs) != 1:
+                raise RuntimeError(f"expected 1 volume, found {len(dirs)}")
+            tmp = f"/tmp/{app}.db"
+            src = sqlite3.connect(f"file:{dirs[0]}/{name}?mode=ro", uri=True)
+            dst = sqlite3.connect(tmp)
+            src.backup(dst)
+            src.close()
+            if dst.execute("pragma integrity_check").fetchone()[0] != "ok":
+                raise RuntimeError("integrity check failed")
+            tables = [r[0] for r in dst.execute("select name from sqlite_master where type='table'")]
+            if not tables:
+                raise RuntimeError("no tables in copy")
+            rows = sum(dst.execute(f'select count(*) from "{t}"').fetchone()[0] for t in tables)
+            dst.close()
+
+            out = f"/backups/app-dbs/{app}"
+            os.makedirs(out, exist_ok=True)
+            final = f"{out}/{app}-{stamp}.db.gz"
+            with open(tmp, "rb") as i, gzip.open(final + ".part", "wb") as o:
+                shutil.copyfileobj(i, o)
+            os.replace(final + ".part", final)
+            os.remove(tmp)
+            print(f"{app}: {len(tables)} tables, {rows} rows -> {final}")
+
+            # Only prune after a good copy, so a broken app never loses its last ones.
+            for f in glob.glob(f"{out}/{app}-*.db.gz"):
+                if time.time() - os.path.getmtime(f) > KEEP_DAYS * 86400:
+                    os.remove(f)
+        except Exception as e:
+            failed.append(app)
+            print(f"{app}: FAILED: {e}", file=sys.stderr)
+
+    sys.exit(1 if failed else 0)
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: app-db-backup
+  namespace: backup-system
+spec:
+  schedule: "45 1 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          containers:
+          - name: backup
+            image: python:3.12-alpine
+            command: ["python3", "/scripts/backup.py"]
+            env:
+            - name: TZ
+              value: Europe/London
+            volumeMounts:
+            - name: backups
+              mountPath: /backups
+            - name: source
+              mountPath: /source
+              readOnly: true
+            - name: scripts
+              mountPath: /scripts
+            resources:
+              requests: {cpu: 10m, memory: 32Mi}
+              limits: {cpu: 500m, memory: 256Mi}
+          volumes:
+          - name: backups
+            persistentVolumeClaim:
+              claimName: backup-storage-pvc
+          - name: source
+            hostPath:
+              path: /var/lib/rancher/k3s/storage
+          - name: scripts
+            configMap:
+              name: app-db-backup

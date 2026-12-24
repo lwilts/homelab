@@ -11,3 +11,4 @@ resources:
   - blackbox-exporter.yaml
   - speedtest.yaml
   - extra-scrapes.yaml
+  - homelab-rules.yaml

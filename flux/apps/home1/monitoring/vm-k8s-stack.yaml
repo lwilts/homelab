@@ -43,11 +43,38 @@ spec:
     vmagent:
       enabled: true
 
-    # VMAlert + Alertmanager — default alert rules, no notifier yet
+    # VMAlert + Alertmanager. Warnings and criticals go to a Home Assistant
+    # webhook, which pushes them to the phone. The webhook URL is created out of
+    # band, never committed (this repo is public):
+    #   kubectl -n monitoring create secret generic alertmanager-ha-webhook --from-literal=url=...
     vmalert:
       enabled: true
     alertmanager:
       enabled: true
+      spec:
+        secrets:
+          - alertmanager-ha-webhook
+      config:
+        route:
+          receiver: blackhole
+          group_by: ["namespace"]
+          group_wait: 1m
+          group_interval: 15m
+          repeat_interval: 24h
+          routes:
+            - receiver: blackhole
+              matchers:
+                - alertname="ScrapePoolHasNoTargets"
+            - receiver: home-assistant
+              matchers:
+                - severity=~"warning|critical"
+        receivers:
+          - name: blackhole
+          - name: home-assistant
+            webhook_configs:
+              - url_file: /etc/vm/secrets/alertmanager-ha-webhook/url
+                send_resolved: true
+                max_alerts: 10
 
     # Curated dashboards and alert rules
     defaultDashboardsEnabled: true
