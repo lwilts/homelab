@@ -17,7 +17,7 @@ data:
   default.conf: |
     server {
       listen 8080;
-      root /git/current/public;
+      root /git/repo/current/public;
       index index.html;
       absolute_redirect off;   # keep /site -> /site/ redirects off port 8080
       add_header X-Robots-Tag "noindex, nofollow" always;
@@ -55,7 +55,7 @@ spec:
         - --ref=main
         - --depth=1
         - --period=60s
-        - --root=/git
+        - --root=/git/repo
         - --link=current
         - --ssh-key-file=/etc/git-secret/ssh
         - --ssh-known-hosts-file=/etc/git-secret/known_hosts
