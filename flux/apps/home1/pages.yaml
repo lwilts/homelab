@@ -1,0 +1,169 @@
+# Static sites at pages.lab.lkwt.dev, like GitLab Pages: git-sync pulls the PRIVATE repo lwilts/pages
+# every minute and nginx serves its public/ folder. No content belongs here (this repo is public).
+# Secret created out of band, never committed. Steps are in the pages repo README:
+#   kubectl -n pages create secret generic pages-git \
+#     --from-file=ssh=<read-only deploy key> --from-file=known_hosts=<github.com host keys>
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pages
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pages-nginx
+  namespace: pages
+data:
+  default.conf: |
+    server {
+      listen 8080;
+      root /git/current/public;
+      index index.html;
+      absolute_redirect off;   # keep /site -> /site/ redirects off port 8080
+      add_header X-Robots-Tag "noindex, nofollow" always;
+      add_header Cache-Control "no-cache" always;
+
+      location = /healthz { access_log off; return 200 "ok\n"; }
+      location ~ /\. { return 404; }
+      location / { autoindex on; }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pages
+  namespace: pages
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pages
+  template:
+    metadata:
+      labels:
+        app: pages
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 65533   # lets git-sync read the deploy key
+      containers:
+      - name: git-sync
+        image: registry.k8s.io/git-sync/git-sync:v4.8.0
+        args:
+        - --repo=git@github.com:lwilts/pages.git
+        - --ref=main
+        - --depth=1
+        - --period=60s
+        - --root=/git
+        - --link=current
+        - --ssh-key-file=/etc/git-secret/ssh
+        - --ssh-known-hosts-file=/etc/git-secret/known_hosts
+        - --max-failures=-1
+        - --http-bind=:1234
+        securityContext:
+          runAsUser: 65533
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+        ports:
+        - containerPort: 1234
+          name: sync-health
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 1234
+          initialDelaySeconds: 3
+          periodSeconds: 10
+        volumeMounts:
+        - name: content
+          mountPath: /git
+        - name: git-secret
+          mountPath: /etc/git-secret
+          readOnly: true
+        resources:
+          requests:
+            memory: "32Mi"
+            cpu: "10m"
+          limits:
+            memory: "128Mi"
+            cpu: "200m"
+      - name: nginx
+        image: nginxinc/nginx-unprivileged:stable-alpine
+        securityContext:
+          runAsUser: 101
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+        ports:
+        - containerPort: 8080
+          name: http
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8080
+          periodSeconds: 30
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8080
+          periodSeconds: 10
+        volumeMounts:
+        - name: content
+          mountPath: /git
+          readOnly: true
+        - name: nginx-config
+          mountPath: /etc/nginx/conf.d
+          readOnly: true
+        resources:
+          requests:
+            memory: "16Mi"
+            cpu: "10m"
+          limits:
+            memory: "64Mi"
+            cpu: "100m"
+      volumes:
+      - name: content
+        emptyDir: {}
+      - name: git-secret
+        secret:
+          secretName: pages-git
+          defaultMode: 0400
+      - name: nginx-config
+        configMap:
+          name: pages-nginx
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pages
+  namespace: pages
+spec:
+  selector:
+    app: pages
+  ports:
+    - name: http
+      protocol: TCP
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: pages
+  namespace: pages
+spec:
+  parentRefs:
+  - name: lab-gateway
+    namespace: nginx-gateway
+    sectionName: https
+  hostnames:
+  - "pages.lab.lkwt.dev"
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /
+    backendRefs:
+    - name: pages
+      port: 8080
