@@ -1,0 +1,106 @@
+# Private GHCR image: the pod pulls with a secret created out of band (never committed) once the
+# namespace exists. Use a classic PAT with ONLY read:packages:
+#   kubectl -n house-model create secret docker-registry ghcr-pull \
+#     --docker-server=ghcr.io --docker-username=lwilts --docker-password=<read:packages token>
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: house-model
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: house-model
+  namespace: house-model
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: house-model
+  template:
+    metadata:
+      labels:
+        app: house-model
+    spec:
+      imagePullSecrets:
+      - name: ghcr-pull
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: house-model
+        image: ghcr.io/lwilts/house-model:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 8080
+          name: http
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        volumeMounts:
+        # nginx keeps its pid file and temporary files here.
+        - name: tmp
+          mountPath: /tmp
+        resources:
+          requests:
+            memory: "16Mi"
+            cpu: "10m"
+          limits:
+            memory: "64Mi"
+            cpu: "100m"
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8080
+          periodSeconds: 30
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8080
+          periodSeconds: 10
+      volumes:
+      - name: tmp
+        emptyDir:
+          sizeLimit: 32Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: house-model
+  namespace: house-model
+spec:
+  selector:
+    app: house-model
+  ports:
+    - name: http
+      protocol: TCP
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: house-model
+  namespace: house-model
+spec:
+  parentRefs:
+  - name: lab-gateway
+    namespace: nginx-gateway
+    sectionName: https
+  hostnames:
+  - "house.lab.lkwt.dev"
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /
+    backendRefs:
+    - name: house-model
+      port: 8080
