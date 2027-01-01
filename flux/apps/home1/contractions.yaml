@@ -1,0 +1,122 @@
+# Contraction timer. Live copy: homelab repo, flux/apps/home1/contractions.yaml (Flux applies it)
+# The GHCR image is PRIVATE, so the pod needs a pull secret, created out of band (never committed)
+# once the namespace exists. To reuse the one birth-plan already has:
+#   kubectl -n birth-plan get secret ghcr-pull -o json \
+#     | jq '{apiVersion,kind,type,data,metadata:{name:"ghcr-pull",namespace:"contractions"}}' | kubectl apply -f -
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: contractions
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: contractions-data
+  namespace: contractions
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: contractions
+  namespace: contractions
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate   # SQLite on a RWO volume: never two pods at once
+  selector:
+    matchLabels:
+      app: contractions
+  template:
+    metadata:
+      labels:
+        app: contractions
+    spec:
+      imagePullSecrets:
+      - name: ghcr-pull
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+      containers:
+      - name: contractions
+        image: ghcr.io/lwilts/contractions:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 8000
+          name: http
+        env:
+        - name: DATA_DIR
+          value: /data
+        - name: PUBLIC_URL
+          value: https://contractions.lab.lkwt.dev
+        - name: TZ
+          value: Europe/London
+        volumeMounts:
+        - name: data
+          mountPath: /data
+        resources:
+          requests:
+            memory: "64Mi"
+            cpu: "20m"
+          limits:
+            memory: "256Mi"
+            cpu: "300m"
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8000
+          initialDelaySeconds: 10
+          periodSeconds: 30
+          timeoutSeconds: 5
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: 8000
+          initialDelaySeconds: 3
+          periodSeconds: 10
+          timeoutSeconds: 3
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: contractions-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: contractions
+  namespace: contractions
+spec:
+  selector:
+    app: contractions
+  ports:
+    - name: http
+      protocol: TCP
+      port: 8000
+      targetPort: 8000
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: contractions
+  namespace: contractions
+spec:
+  parentRefs:
+  - name: lab-gateway
+    namespace: nginx-gateway
+    sectionName: https
+  hostnames:
+  - "contractions.lab.lkwt.dev"
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /
+    backendRefs:
+    - name: contractions
+      port: 8000
